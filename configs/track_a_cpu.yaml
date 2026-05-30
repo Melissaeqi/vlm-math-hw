@@ -2,9 +2,9 @@ seed: 42
 track: A_cpu_only
 
 data:
-  train_manifest: assets/toy_math_vqa/manifest.jsonl
+  train_manifest: assets/math_vqa_medium/manifest.jsonl
   split: train
-  max_samples: 8
+  max_samples: 180
 
 model:
   vision_encoder: google/vit-base-patch16-224
@@ -26,10 +26,11 @@ trainer:
   device: mps
   dtype: float32
   num_train_epochs: 1
-  max_steps: 3
+  max_steps: 300
   local_batch_size: 1
-  global_batch_size: 1
-  learning_rate: 0.0005
-  weight_decay: 0.0
+  global_batch_size: 8
+  learning_rate: 0.0003
+  weight_decay: 0.01
+  gradient_checkpointing: false
   num_workers: 0
   save_checkpoint_path: artifacts/adapter.safetensors

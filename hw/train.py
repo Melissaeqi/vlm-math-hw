@@ -116,7 +116,6 @@ def run_training(config: dict[str, Any], fast_train: bool = False) -> None:
         config=ProcessorConfig(
             image_size=proc_cfg.get("image_size", 224),
             num_tiles=proc_cfg.get("num_tiles", 1),
-            tile_overlap=proc_cfg.get("tile_overlap", 0.0),
             num_image_tokens=proc_cfg.get("num_image_tokens", 49),
             max_length=proc_cfg.get("max_length", 384),
             ignore_index=proc_cfg.get("ignore_index", -100),
