@@ -86,12 +86,33 @@ class MathVQADataset(Dataset[MathVQASample]):
 
         # TODO: implement loading/filtering.
         # Hint: use load_jsonl(self.manifest_path).
-        raise NotImplementedError("Implement MathVQADataset.__init__")
+        
+        data = load_jsonl(self.manifest_path)
+        data = [d for d in data if d["split"] == split]
+
+        if self.max_samples is not None:
+            data = data[:max_samples]
+
+        self.data = data
+        
 
     def __len__(self) -> int:
         # TODO: return number of filtered rows.
-        raise NotImplementedError("Implement MathVQADataset.__len__")
+        return len(self.data)
 
     def __getitem__(self, idx: int) -> MathVQASample:
         # TODO: construct and return MathVQASample.
-        raise NotImplementedError("Implement MathVQADataset.__getitem__")
+        
+        exp = self.data[idx]
+        image_path = f"{self.root}/{exp["image"]}"
+        image = Image.open(image_path).convert("RGB")
+
+        return MathVQASample(
+            id=exp["id"],
+            image=image,
+            question=exp["question"],
+            options=exp["options"],
+            answer=exp["answer"],
+            subject=exp["subject"],
+            source=exp["source"]
+        )

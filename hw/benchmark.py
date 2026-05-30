@@ -28,7 +28,17 @@ def parse_mc_answer(text: str, choices: tuple[str, ...] = CHOICES) -> str | None
             "Answer: C"
             "The correct answer is D."
     """
-    raise NotImplementedError("Implement parse_mc_answer")
+    text = text.upper()
+
+    for ch in ".,:;!?()[]{}-+-%":
+        text = text.replace(ch, " ")
+    
+    words = text.split()
+
+    for w in words:
+        if w in choices:
+            return w
+    return None
 
 
 def build_benchmark_prompt(question: str, options: list[str]) -> str:

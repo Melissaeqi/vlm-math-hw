@@ -5,6 +5,7 @@ from typing import Any
 
 import torch
 from PIL import Image
+import numpy as np
 
 from hw.constants import IMAGE_END_TOKEN, IMAGE_START_TOKEN, IMAGE_TOKEN, IGNORE_INDEX
 from hw.dataset import MathVQASample
@@ -40,7 +41,33 @@ class MathVLMProcessor:
             - split into tiles if num_tiles > 1;
             - normalize to float tensor.
         """
-        raise NotImplementedError("Implement image preprocessing")
+        s = self.config.image_size
+        n = self.config.num_tiles
+
+        image = image.convert("RGB")
+
+        k = int(np.ceil(np.sqrt(n)))
+        image = image.resize((s * k, s * k))
+
+        tiles = []
+
+        for i in range(k):
+            for j in range(k):
+                if len(tiles) == n:
+                    break
+
+                tile = image.crop((j * s, i * s, (j + 1) * s, (i + 1) * s))
+                x = np.array(tile)
+                x = torch.tensor(x, dtype=torch.float32)
+                x = x.permute(2, 0, 1) / 255.0
+                tiles.append(x)
+
+            if len(tiles) == n:
+                break
+
+        return torch.stack(tiles)
+
+        
 
     def build_prompt(self, sample: MathVQASample, include_answer: bool) -> str:
         """Build a text prompt with visual special tokens and options.
@@ -56,7 +83,37 @@ class MathVLMProcessor:
         labels must be IGNORE_INDEX for prompt tokens and real token ids only
         for the assistant answer.
         """
-        raise NotImplementedError("Implement sample tokenization")
+        image_tokens = " ".join(["<image>"] * self.config.num_image_tokens)
+        options = "\n".join(sample.options)
+
+        prompt = (
+            image_tokens
+            + "\nQuestion: "
+            + sample.question
+            + "\nOptions:\n"
+            + options
+            + "\nAnswer:"
+        )
+
+        answer = " " + sample.answer
+
+        prompt_ids = self.tokenizer.encode(prompt, add_special_tokens=False)
+        answer_ids = self.tokenizer.encode(answer, add_special_tokens=False)
+
+        answer_ids += [self.tokenizer.eos_token_id]
+        input_ids = prompt_ids + answer_ids
+        labels = [IGNORE_INDEX] * len(prompt_ids) + answer_ids
+
+        input_ids = input_ids[:self.config.max_length]
+        labels = labels[:self.config.max_length]
+        attention_mask = [1] * len(input_ids)
+
+        return {
+            "input_ids": torch.tensor(input_ids),
+            "attention_mask": torch.tensor(attention_mask),
+            "labels": torch.tensor(labels),
+        }
+        
 
     def __call__(self, sample: MathVQASample) -> dict[str, torch.Tensor]:
         item = self.tokenize_sample(sample)
@@ -72,4 +129,39 @@ class MathVLMProcessor:
             - pad labels with ignore_index;
             - stack pixel_values into [B, T, 3, H, W].
         """
-        raise NotImplementedError("Implement collate_fn")
+        
+        m = max(x["input_ids"].shape[0] for x in batch)
+
+        ids = []
+        masks = []
+        labels = []
+        pixels = []
+
+        pad_id = self.tokenizer.pad_token_id
+
+        for x in batch:
+            n = m - x["input_ids"].shape[0]
+
+            ids.append(torch.cat([
+                x["input_ids"],
+                torch.full((n,), pad_id),
+            ]))
+
+            masks.append(torch.cat([
+                x["attention_mask"],
+                torch.zeros(n,),
+            ]))
+
+            labels.append(torch.cat([
+                x["labels"],
+                torch.full((n,), IGNORE_INDEX),
+            ]))
+
+            pixels.append(x["pixel_values"])
+
+        return {
+            "input_ids": torch.stack(ids),
+            "attention_mask": torch.stack(masks),
+            "labels": torch.stack(labels),
+            "pixel_values": torch.stack(pixels),
+        }

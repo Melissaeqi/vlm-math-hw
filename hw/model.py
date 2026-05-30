@@ -31,11 +31,18 @@ class VisionToTextAdapter(nn.Module):
 
         # TODO: replace with a small projection network.
         # Recommended: LayerNorm -> Linear -> GELU -> Linear.
-        raise NotImplementedError("Implement VisionToTextAdapter.__init__")
+        self.do_emb = nn.Sequential(
+            nn.LayerNorm(vision_hidden_size),
+            nn.Linear(vision_hidden_size, text_hidden_size),
+            nn.GELU(),
+            nn.Linear(text_hidden_size, text_hidden_size),
+        )
+        
 
     def forward(self, vision_hidden_states: torch.Tensor) -> torch.Tensor:
         """Return visual embeddings [B, num_image_tokens, text_hidden_size]."""
-        raise NotImplementedError("Implement VisionToTextAdapter.forward")
+        vision_hidden_states = vision_hidden_states[:, :self.num_image_tokens, :]
+        return self.do_emb(vision_hidden_states)
 
 
 def merge_visual_embeddings(
@@ -58,7 +65,14 @@ def merge_visual_embeddings(
     Assumption for public tests:
         each row has exactly K positions where input_ids == image_token_id.
     """
-    raise NotImplementedError("Implement visual/text embedding merge")
+    
+    merged = input_embeds.clone()
+
+    for i in range(input_ids.shape[0]):
+        pos = torch.where(input_ids[i] == image_token_id)[0]
+        merged[i, pos] = visual_embeds[i]
+
+    return merged
 
 
 class MathVLM(nn.Module):
