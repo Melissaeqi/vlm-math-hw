@@ -75,15 +75,7 @@ class MathVLMProcessor:
         For training, include_answer=True should append the assistant answer.
         For inference, include_answer=False should stop before the answer.
         """
-        raise NotImplementedError("Implement prompt construction")
-
-    def tokenize_sample(self, sample: MathVQASample) -> dict[str, torch.Tensor]:
-        """Return input_ids, attention_mask and labels for one sample.
-
-        labels must be IGNORE_INDEX for prompt tokens and real token ids only
-        for the assistant answer.
-        """
-        image_tokens = " ".join(["<image>"] * self.config.num_image_tokens)
+        image_tokens = " ".join([IMAGE_TOKEN] * self.config.num_image_tokens)
         options = "\n".join(sample.options)
 
         prompt = (
@@ -95,12 +87,26 @@ class MathVLMProcessor:
             + "\nAnswer:"
         )
 
+        if include_answer:
+            prompt += " " + sample.answer
+
+        return prompt
+
+    def tokenize_sample(self, sample: MathVQASample) -> dict[str, torch.Tensor]:
+        """Return input_ids, attention_mask and labels for one sample.
+
+        labels must be IGNORE_INDEX for prompt tokens and real token ids only
+        for the assistant answer.
+        """
+        prompt = self.build_prompt(sample, include_answer=False)
+
         answer = " " + sample.answer
 
         prompt_ids = self.tokenizer.encode(prompt, add_special_tokens=False)
         answer_ids = self.tokenizer.encode(answer, add_special_tokens=False)
 
         answer_ids += [self.tokenizer.eos_token_id]
+        
         input_ids = prompt_ids + answer_ids
         labels = [IGNORE_INDEX] * len(prompt_ids) + answer_ids
 

@@ -19,8 +19,8 @@ processor:
   ignore_index: -100
 
 inference:
-  device: cuda
-  dtype: float16
+  device: mps
+  dtype: float32
   max_new_tokens: 64
   temperature: 0.0
   do_sample: false

@@ -109,9 +109,79 @@ class MathVLM(nn.Module):
             - merge visual/text embeddings;
             - call language_model with inputs_embeds, attention_mask, labels.
         """
-        raise NotImplementedError("Implement MathVLM.forward")
+        input_ids = batch["input_ids"]
+        attention_mask = batch["attention_mask"]
+        pixel_values = batch["pixel_values"]
+        labels = batch.get("labels", None)
+
+        b, t, c, h, w = pixel_values.shape
+        x = pixel_values.reshape(b * t, c, h, w)
+
+        vision_out = self.vision_encoder(pixel_values=x)
+        
+        vision_hidden = vision_out.last_hidden_state
+    
+        vision_hidden = vision_hidden.reshape(
+            b,
+            t * vision_hidden.shape[1],
+            vision_hidden.shape[2],
+        )
+
+        visual_embeds = self.adapter(vision_hidden)
+        input_embeds = self.language_model.get_input_embeddings()(input_ids)
+
+        inputs_embeds = merge_visual_embeddings(
+            input_embeds=input_embeds,
+            input_ids=input_ids,
+            visual_embeds=visual_embeds,
+            image_token_id=self.config.image_token_id,
+        )
+
+        out = self.language_model(
+            inputs_embeds=inputs_embeds,
+            attention_mask=attention_mask,
+            labels=labels,
+        )
+
+        return {
+            "loss": out.loss,
+            "logits": out.logits,
+        }
 
     @torch.no_grad()
     def generate(self, batch: dict[str, torch.Tensor], **generation_kwargs: Any) -> torch.Tensor:
         """Generate answer token ids."""
-        raise NotImplementedError("Implement MathVLM.generate")
+        self.eval()
+
+        input_ids = batch["input_ids"]
+        attention_mask = batch["attention_mask"]
+        pixel_values = batch["pixel_values"]
+
+        max_new_tokens = int(generation_kwargs.get("max_new_tokens", 64))
+        eos_token_id = generation_kwargs.get("eos_token_id", None)
+
+        eos_token_id = self.language_model.config.eos_token_id
+
+        new_ids = []
+
+        for _ in range(max_new_tokens):
+            out = self.forward({
+                "input_ids": input_ids,
+                "attention_mask": attention_mask,
+                "pixel_values": pixel_values,
+            })
+
+            next_id = out["logits"][:, -1, :].argmax(dim=-1, keepdim=True)
+            new_ids.append(next_id)
+
+            input_ids = torch.cat([input_ids, next_id], dim=1)
+            attention_mask = torch.cat(
+                [attention_mask, torch.ones_like(next_id)],
+                dim=1,
+            )
+
+            if torch.all(next_id == eos_token_id):
+                break
+
+
+        return torch.cat(new_ids, dim=1)

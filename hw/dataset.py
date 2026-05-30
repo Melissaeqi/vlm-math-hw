@@ -104,7 +104,7 @@ class MathVQADataset(Dataset[MathVQASample]):
         # TODO: construct and return MathVQASample.
         
         exp = self.data[idx]
-        image_path = f"{self.root}/{exp["image"]}"
+        image_path = self.root / exp["image"]
         image = Image.open(image_path).convert("RGB")
 
         return MathVQASample(

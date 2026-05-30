@@ -7,8 +7,8 @@ data:
   max_samples: 8
 
 model:
-  vision_encoder: tiny/local-or-mocked
-  language_model: tiny/local-or-mocked
+  vision_encoder: google/vit-base-patch16-224
+  language_model: Qwen/Qwen2-0.5B-Instruct
   freeze_vision: true
   freeze_llm: true
   train_adapter: true
@@ -18,12 +18,12 @@ processor:
   image_size: 224
   num_tiles: 1
   tile_overlap: 0.0
-  num_image_tokens: 16
-  max_length: 256
+  num_image_tokens: 49
+  max_length: 384
   ignore_index: -100
 
 trainer:
-  device: cpu
+  device: mps
   dtype: float32
   num_train_epochs: 1
   max_steps: 3
@@ -32,4 +32,4 @@ trainer:
   learning_rate: 0.0005
   weight_decay: 0.0
   num_workers: 0
-  save_checkpoint_path: null
+  save_checkpoint_path: artifacts/adapter.safetensors

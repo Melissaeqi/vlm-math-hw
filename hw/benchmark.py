@@ -10,6 +10,14 @@ import yaml
 
 from hw.constants import CHOICES
 
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer, ViTModel
+
+from hw.constants import IMAGE_TOKEN
+from hw.dataset import MathVQADataset
+from hw.model import MathVLM, ModelConfig
+from hw.processor import MathVLMProcessor, ProcessorConfig
+
 
 def normalize_text(text: str) -> str:
     """Simple normalization for free-form answers."""
@@ -81,7 +89,138 @@ def run_benchmark(config: dict[str, Any], toy: bool = False) -> dict[str, float]
         - write predictions if output_path is provided;
         - return metrics.
     """
-    raise NotImplementedError("Implement benchmark loop")
+ 
+    data_cfg = config["data"]
+    model_cfg = config["model"]
+    proc_cfg = config["processor"]
+    infer_cfg = config["inference"]
+
+    device = torch.device(infer_cfg["device"])
+
+    dtype = torch.float32
+
+    max_samples = data_cfg["max_samples"]
+    if toy:
+        max_samples = 8 if max_samples is None else min(max_samples, 8)
+
+    ds = MathVQADataset(
+        data_cfg["eval_manifest"],
+        split=data_cfg["split"],
+        max_samples=max_samples,
+    )
+
+    tokenizer = AutoTokenizer.from_pretrained(model_cfg["language_model"])
+
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    tokenizer.add_special_tokens({
+        "additional_special_tokens": [IMAGE_TOKEN],
+    })
+
+    image_token_id = tokenizer.convert_tokens_to_ids(IMAGE_TOKEN)
+
+    vision_encoder = ViTModel.from_pretrained(
+        model_cfg["vision_encoder"],
+        dtype=dtype,
+    )
+
+    language_model = AutoModelForCausalLM.from_pretrained(
+        model_cfg["language_model"],
+        dtype=dtype,
+    )
+
+    language_model.resize_token_embeddings(len(tokenizer))
+
+    processor = MathVLMProcessor(
+        tokenizer=tokenizer,
+        config=ProcessorConfig(
+            image_size=proc_cfg["image_size"],
+            num_tiles=proc_cfg["num_tiles"],
+            num_image_tokens=proc_cfg["num_image_tokens"],
+            max_length=proc_cfg["max_length"],
+            ignore_index=proc_cfg["ignore_index"],
+        ),
+    )
+
+    vlm_cfg = ModelConfig(
+        vision_hidden_size=vision_encoder.config.hidden_size,
+        text_hidden_size=language_model.config.hidden_size,
+        num_image_tokens=proc_cfg["num_image_tokens"],
+        image_token_id=image_token_id,
+    )
+
+    model = MathVLM(
+        vision_encoder=vision_encoder,
+        language_model=language_model,
+        config=vlm_cfg,
+    )
+
+    adapter_path = model_cfg["adapter_path"]
+    state = torch.load(adapter_path, map_location=device)
+    model.adapter.load_state_dict(state)
+
+    model.to(device)
+    model.eval()
+
+    rows = []
+    max_new_tokens = int(infer_cfg.get("max_new_tokens", 8))
+
+    for sample in ds:
+        image_tokens = " ".join([IMAGE_TOKEN] * proc_cfg["num_image_tokens"])
+        prompt = image_tokens + "\n" + build_benchmark_prompt(
+            sample.question,
+            sample.options,
+        )
+
+        input_ids = tokenizer.encode(
+            prompt,
+            add_special_tokens=False,
+        )
+
+        input_ids = input_ids[:proc_cfg["max_length"]]
+        input_ids = torch.tensor([input_ids], dtype=torch.long, device=device)
+        attention_mask = torch.ones_like(input_ids)
+
+        pixel_values = processor.preprocess_image(sample.image)
+        pixel_values = pixel_values.unsqueeze(0).to(device=device, dtype=dtype)
+
+        batch = {
+            "input_ids": input_ids,
+            "attention_mask": attention_mask,
+            "pixel_values": pixel_values,
+        }
+
+        out_ids = model.generate(
+            batch,
+            max_new_tokens=max_new_tokens,
+            eos_token_id=tokenizer.eos_token_id,
+        )
+
+        text = tokenizer.decode(
+            out_ids[0],
+            skip_special_tokens=True,
+        )
+
+        pred = parse_mc_answer(text)
+
+        rows.append({
+            "id": sample.id,
+            "prediction": pred,
+            "answer": sample.answer,
+            "raw_output": text,
+            "subject": sample.subject,
+            "source": sample.source,
+        })
+
+    output_path = Path(infer_cfg["output_path"])
+
+
+    with output_path.open("w", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    return compute_accuracy(rows)
 
 
 def main() -> None:
